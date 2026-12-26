@@ -1,0 +1,1569 @@
+--[[
+  Loger Diper Loger  --  black/red theme
+]]
+
+if _G.__LOGER_DIPER_LOGER_RUNNING then
+    _G.__LOGER_DIPER_LOGER_DUPES = (_G.__LOGER_DIPER_LOGER_DUPES or 0) + 1
+    return
+end
+_G.__LOGER_DIPER_LOGER_RUNNING = true
+_G.LogerBuild = "2026-12-19 v1 | LOGER DIPER LOGER"
+
+-- ============================================================
+-- Services
+-- ============================================================
+local Players           = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService      = game:GetService("TweenService")
+local UserInputService  = game:GetService("UserInputService")
+local RunService        = game:GetService("RunService")
+local Lighting          = game:GetService("Lighting")
+
+local localPlayer  = Players.LocalPlayer
+local playerGui    = localPlayer:WaitForChild("PlayerGui", 10)
+local viewportSize = workspace.CurrentCamera.ViewportSize
+
+-- ============================================================
+-- Palette (Black / Red)
+-- ============================================================
+local C = {
+    bg    = Color3.fromRGB(8, 6, 6),
+    bg1   = Color3.fromRGB(14, 10, 10),
+    bg2   = Color3.fromRGB(20, 14, 14),
+    bg3   = Color3.fromRGB(28, 18, 18),
+    bg4   = Color3.fromRGB(38, 22, 22),
+    bdr   = Color3.fromRGB(70, 25, 25),
+    bdr2  = Color3.fromRGB(140, 35, 35),
+    txt   = Color3.fromRGB(240, 220, 220),
+    txt2  = Color3.fromRGB(190, 160, 160),
+    txt3  = Color3.fromRGB(130, 100, 100),
+    white = Color3.fromRGB(255, 255, 255),
+    gold  = Color3.fromRGB(255, 200, 80),
+    ok    = Color3.fromRGB(60, 200, 130),
+    err   = Color3.fromRGB(220, 50, 50),
+    pink  = Color3.fromRGB(210, 40, 40),      -- main accent (red)
+    pinkd = Color3.fromRGB(120, 20, 20),     -- dark red
+    pinkl = Color3.fromRGB(255, 90, 90),     -- light red
+    send  = Color3.fromRGB(55, 195, 105),
+    duel  = Color3.fromRGB(180, 50, 50),
+    dueld = Color3.fromRGB(220, 80, 40),
+    duelbg= Color3.fromRGB(45, 15, 15),
+}
+
+-- ============================================================
+-- Builders
+-- ============================================================
+local function new(class, parent)
+    local i = Instance.new(class)
+    if parent then i.Parent = parent end
+    return i
+end
+
+local function corner(r, parent)
+    new("UICorner", parent).CornerRadius = UDim.new(0, r)
+end
+
+local function stroke(color, thickness, transparency, parent)
+    local s = new("UIStroke", parent)
+    s.Color = color or C.bdr
+    s.Thickness = thickness or 1
+    s.Transparency = transparency or 0
+    return s
+end
+
+local function label(text, size, font, color, xAlign, parent)
+    local l = new("TextLabel", parent)
+    l.BackgroundTransparency = 1
+    l.Text = text or ""
+    l.TextSize = size or 12
+    l.Font = font or Enum.Font.Gotham
+    l.TextColor3 = color or C.txt
+    l.TextXAlignment = xAlign or Enum.TextXAlignment.Left
+    l.TextYAlignment = Enum.TextYAlignment.Center
+    return l
+end
+
+local function tween(i, d, props)
+    TweenService:Create(i, TweenInfo.new(d, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
+end
+
+local function fmt(v)
+    if not v then return "-" end
+    if v >= 1e12 then return ("%.2fT"):format(v / 1e12) end
+    if v >= 1e9  then return ("%.2fB"):format(v / 1e9) end
+    if v >= 1e6  then return ("%.2fM"):format(v / 1e6) end
+    if v >= 1e3  then return ("%.2fK"):format(v / 1e3) end
+    return ("%.0f"):format(v)
+end
+
+local function hover(btn, base, hoverColor, textBase, textHover)
+    btn.AutoButtonColor = false
+    btn.MouseEnter:Connect(function()
+        tween(btn, 0.12, { BackgroundColor3 = hoverColor, TextColor3 = textHover or btn.TextColor3 })
+    end)
+    btn.MouseLeave:Connect(function()
+        tween(btn, 0.12, { BackgroundColor3 = base, TextColor3 = textBase })
+    end)
+end
+
+-- ============================================================
+-- Settings / game data
+-- ============================================================
+local settings = {
+    whitelist      = "",   -- STRING: comma/space separated. empty = show all
+    animalSettings = {},
+    selectAll      = false,
+    kill_particles = false,
+    kill_decals    = false,
+    kill_guis      = false,
+    kill_prompts   = false,
+    kill_shadows   = false,
+    low_quality    = false,
+    locate_base    = true,
+    auto_refresh   = true,
+    max_viewports  = 24,
+}
+
+local function matchesWhitelist(info)
+    local wl = settings.whitelist or ""
+    if wl == "" then return true end
+    local hasToken = false
+    for token in wl:gmatch("[^,%s]+") do
+        hasToken = true
+        local t = token:lower()
+        if info.name and info.name:lower():find(t, 1, true) then return true end
+        if info.mutation and info.mutation:lower():find(t, 1, true) then return true end
+        if info.traits then
+            for _, tr in ipairs(info.traits) do
+                if tr:lower():find(t, 1, true) then return true end
+            end
+        end
+    end
+    return not hasToken
+end
+
+local Animals, Traits, Mutations, AnimalsShared
+pcall(function() Animals = require(ReplicatedStorage.Datas.Animals) end)
+pcall(function() Traits  = require(ReplicatedStorage.Datas.Traits) end)
+pcall(function() Mutations = require(ReplicatedStorage.Datas.Mutations) end)
+pcall(function() AnimalsShared = require(ReplicatedStorage.Shared.Animals) end)
+
+local animalNames = {}
+if type(Animals) == "table" then
+    for k in pairs(Animals) do
+        if type(k) == "string" and k ~= "" and k ~= "None" then
+            animalNames[#animalNames + 1] = k
+        end
+    end
+    table.sort(animalNames)
+end
+
+local function genRate(name, mutation, traits)
+    local info = type(Animals) == "table" and Animals[name]
+    if type(info) ~= "table" then return nil, nil end
+    local gen, price = info.Generation, info.Price
+    if not gen then return nil, price end
+    local mult = 1
+    if mutation and Mutations and Mutations[mutation] then
+        mult = mult + (Mutations[mutation].Modifier or 0)
+    end
+    if type(traits) == "table" and Traits then
+        for _, t in ipairs(traits) do
+            local ti = Traits[t]
+            if ti then mult = mult + (ti.MultiplierModifier or 0) end
+        end
+    end
+    return gen * mult, price
+end
+
+local MUT_COLORS = {
+    Gold=Color3.fromRGB(237,178,0), Diamond=Color3.fromRGB(37,196,50),
+    Rainbow=Color3.fromRGB(255,120,200), Candy=Color3.fromRGB(255,105,180),
+    Lava=Color3.fromRGB(88,13,0), Galaxy=Color3.fromRGB(140,60,220),
+    Bloodrot=Color3.fromRGB(124,0,27), YinYang=Color3.fromRGB(200,200,210),
+    Radioactive=Color3.fromRGB(120,255,0), Cursed=Color3.fromRGB(255,23,23),
+    Divine=Color3.fromRGB(255,37,0), Cyber=Color3.fromRGB(12,155,88),
+    Phantom=Color3.fromRGB(145,90,180), Crystal=Color3.fromRGB(150,220,255),
+}
+
+local RARITY_COLORS = {
+    Common=Color3.fromRGB(120,145,140), Rare=Color3.fromRGB(70,130,200),
+    Epic=Color3.fromRGB(150,80,210), Legendary=Color3.fromRGB(220,170,50),
+    Mythic=Color3.fromRGB(135,159,180), Secret=Color3.fromRGB(60,60,70),
+    OG=Color3.fromRGB(255,47,33), Exclusive=Color3.fromRGB(210,60,192),
+}
+
+local function sortTraits(list)
+    if type(list) ~= "table" then return {} end
+    local out = {}
+    for _, t in ipairs(list) do
+        if type(t) == "string" and t ~= "" then
+            local ti = Traits and Traits[t]
+            out[#out + 1] = {
+                name = t,
+                mod  = ti and ti.MultiplierModifier or 0,
+                icon = ti and type(ti.Icon) == "string" and ti.Icon ~= "" and ti.Icon or nil,
+            }
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.mod ~= b.mod then return a.mod > b.mod end
+        return a.name < b.name
+    end)
+    return out
+end
+
+-- ============================================================
+-- Upvalue readers for game state
+-- ============================================================
+local getup  = debug and debug.getupvalue  or getupvalue
+local getups = debug and debug.getupvalues or getupvalues
+
+local function safeUp(fn, i)
+    local a, b = getup(fn, i)
+    return b ~= nil and b or a
+end
+
+local function looksLikePlotReg(t)
+    if type(t) ~= "table" then return false end
+    local n = 0
+    for _, v in pairs(t) do
+        n = n + 1
+        if type(v) == "table" then
+            local ch = rawget(v, "Channel")
+            if type(ch) == "table"
+                and type(rawget(ch, "CacheTable")) == "table"
+                and rawget(ch, "Index") ~= nil then
+                return true
+            end
+        end
+        if n > 50 then break end
+    end
+    return false
+end
+
+local Registry = {}
+function Registry.resolve()
+    if Registry.cache and looksLikePlotReg(Registry.cache) then return Registry.cache end
+    Registry.cache = nil
+    if type(getup) ~= "function" then return nil end
+    local ok, ctrl = pcall(require, ReplicatedStorage.Controllers.PlotController)
+    if not ok or type(ctrl) ~= "table" or type(ctrl.Start) ~= "function" then return nil end
+    for i = 1, 24 do
+        local ok3, up = pcall(safeUp, ctrl.Start, i)
+        if ok3 then
+            if looksLikePlotReg(up) then Registry.cache = up return up end
+            if type(up) == "table" then
+                for _, v in pairs(up) do
+                    if looksLikePlotReg(v) then Registry.cache = v return v end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function looksLikeChanReg(t)
+    if type(t) ~= "table" then return false end
+    local n = 0
+    for _, v in pairs(t) do
+        n = n + 1
+        if type(v) == "table"
+            and type(rawget(v, "CacheTable")) == "table"
+            and rawget(v, "Index") ~= nil then
+            return true
+        end
+        if n > 50 then break end
+    end
+    return false
+end
+
+local ChanReg = {}
+function ChanReg.resolve()
+    if ChanReg.cache and looksLikeChanReg(ChanReg.cache) then return ChanReg.cache end
+    ChanReg.cache = nil
+    if type(getup) ~= "function" then return nil end
+    local ok, sync = pcall(require, ReplicatedStorage.Packages.Synchronizer)
+    if not ok or type(sync) ~= "table" then return nil end
+    local getFn = rawget(sync, "Get")
+    if type(getFn) ~= "function" then return nil end
+    for i = 1, 32 do
+        local ok3, up = pcall(safeUp, getFn, i)
+        if ok3 then
+            if looksLikeChanReg(up) then ChanReg.cache = up return up end
+            if type(up) == "table" then
+                for _, v in pairs(up) do
+                    if looksLikeChanReg(v) then ChanReg.cache = v return v end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function extractAnimal(e)
+    if type(e) ~= "table" then return nil end
+    local name = rawget(e, "Index")
+    if type(name) ~= "string" or name == "" then return nil end
+    local mut = rawget(e, "Mutation")
+    if mut == "" or mut == "None" then mut = nil end
+    local tr = rawget(e, "Traits")
+    local list = {}
+    if type(tr) == "table" then
+        for _, v in ipairs(tr) do
+            if type(v) == "string" and v ~= "" then list[#list + 1] = v end
+        end
+    elseif type(tr) == "string" and tr ~= "" then list[1] = tr end
+    return { name = name, mutation = mut, traits = list, uuid = rawget(e, "Uuid") }
+end
+
+local function RegistryModel(name)
+    local reg = Registry.resolve()
+    if not reg then return nil end
+    for _, plot in pairs(reg) do
+        if type(plot) == "table" then
+            local models = rawget(plot, "Models")
+            if type(models) == "table" then
+                for _, m in pairs(models) do
+                    if typeof(m) == "Instance" and m:IsA("Model") and m.Name == name then
+                        return m
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local AssetCache = {}
+function AssetCache.scan()
+    local reg, path = Registry.resolve(), "plotcontroller"
+    if not reg then reg, path = ChanReg.resolve(), "synchronizer" end
+    local result = {}
+    if not reg then
+        return result, "no registry"
+    end
+    local total, read = 0, 0
+    for k, plot in pairs(reg) do
+        if type(plot) == "table" then
+            local cache = rawget(plot, "CacheTable")
+            if type(cache) ~= "table" then
+                local ch = rawget(plot, "Channel")
+                if type(ch) == "table" then cache = rawget(ch, "CacheTable") end
+            end
+            if type(cache) == "table" then
+                local owner = rawget(cache, "Owner")
+                local list = rawget(cache, "AnimalList")
+                if typeof(owner) == "Instance" and owner:IsA("Player")
+                    and owner ~= localPlayer and type(list) == "table" then
+                    total = total + 1
+                    local inv = {}
+                    local bestGen, best = -1, nil
+                    for _, a in pairs(list) do
+                        read = read + 1
+                        local info = extractAnimal(a)
+                        if info then
+                            info.gen = genRate(info.name, info.mutation, info.traits) or 0
+                            inv[#inv + 1] = info
+                            if matchesWhitelist(info) then
+                                local cfg = settings.animalSettings[info.name]
+                                local skip = false
+                                if cfg then
+                                    if info.mutation and cfg.mutBlack and cfg.mutBlack[info.mutation] then
+                                        skip = true
+                                    end
+                                    if cfg.tierBlack then
+                                        for _, t in ipairs(info.traits) do
+                                            if cfg.tierBlack[t] then skip = true break end
+                                        end
+                                    end
+                                end
+                                if not skip and info.gen > bestGen then
+                                    bestGen, best = info.gen, info
+                                end
+                            end
+                        end
+                    end
+                    if best then
+                        table.sort(inv, function(a, b) return (a.gen or 0) > (b.gen or 0) end)
+                        best.player    = owner
+                        best.ownerName = owner.DisplayName
+                        best.userName  = owner.Name
+                        best.userId    = owner.UserId
+                        best.plotUID   = tostring(k)
+                        best.gen       = bestGen
+                        best.inventory = inv
+                        best.plotModel = rawget(plot, "PlotModel")
+                        result[#result + 1] = best
+                    end
+                end
+            end
+        end
+    end
+    table.sort(result, function(a, b) return (a.gen or 0) > (b.gen or 0) end)
+    return result, ("%d plots, %d animals"):format(total, read)
+end
+
+-- ============================================================
+-- Remotes
+-- ============================================================
+local TradeToken = "be01db97-504e-48f7-b7da-ff1f3969e089"
+local TokenLive  = false
+
+pcall(function()
+    local TC = require(ReplicatedStorage.Controllers.TradeController)
+    if type(TC) == "table" then
+        local function find(fn, depth)
+            if depth > 6 then return nil end
+            local ok, consts = pcall(debug.getconstants, fn)
+            if ok and type(consts) == "table" then
+                local cand, hasInvoke = nil, false
+                for _, c in pairs(consts) do
+                    if type(c) == "string" and #c == 36
+                        and c:match("^%x+%-%x+%-%x+%-%x+%-%x+$") then
+                        cand = c
+                    elseif c == "InvokeServer" or c == "invokeServer" then
+                        hasInvoke = true
+                    end
+                end
+                if cand and hasInvoke then return cand end
+            end
+            local okp, protos = pcall(debug.getprotos, fn)
+            if okp and type(protos) == "table" then
+                for _, p in pairs(protos) do
+                    local r = find(p, depth + 1)
+                    if r then return r end
+                end
+            end
+            return nil
+        end
+        local t = find(rawget(TC, "SendInvite"), 0)
+        if t then TradeToken = t; TokenLive = true end
+    end
+end)
+
+local Remotes = { trade = nil, duel = nil, mapped = false }
+local function findRemote(fn)
+    local ok, up = pcall(safeUp, fn, 1)
+    if ok and typeof(up) == "Instance" and up:IsA("RemoteFunction") then return up end
+    local ok2, ups = pcall(getups, fn)
+    if ok2 and type(ups) == "table" then
+        for _, v in pairs(ups) do
+            if typeof(v) == "Instance" and v:IsA("RemoteFunction") then return v end
+        end
+    end
+    return nil
+end
+
+function Remotes.resolve()
+    if Remotes.mapped and Remotes.trade then return Remotes end
+    if type(getup) ~= "function" then return Remotes end
+    pcall(function()
+        local TC = require(ReplicatedStorage.Controllers.TradeController)
+        if type(TC) == "table" and type(TC.SendInvite) == "function" then
+            Remotes.trade = findRemote(TC.SendInvite) or Remotes.trade
+        end
+    end)
+    pcall(function()
+        local DC = require(ReplicatedStorage.Controllers.DuelsMachineController)
+        if type(DC) == "table" and type(DC.SendInvite) == "function" then
+            Remotes.duel = findRemote(DC.SendInvite) or Remotes.duel
+        end
+    end)
+    if Remotes.trade then Remotes.mapped = true end
+    return Remotes
+end
+
+task.defer(Remotes.resolve)
+task.spawn(function()
+    task.wait()
+    for _ = 1, 18 do
+        if Remotes.trade and Remotes.duel then return end
+        task.wait(1)
+        Remotes.mapped = false
+        Remotes.resolve()
+    end
+end)
+
+local function invoke(remote, timeout, ...)
+    local args = table.pack(...)
+    local done, ok, r1, r2, r3 = false, false, nil, nil, nil
+    task.spawn(function()
+        local a, b, c, d = pcall(function()
+            return remote:InvokeServer(table.unpack(args, 1, args.n))
+        end)
+        ok, r1, r2, r3 = a, b, c, d
+        done = true
+    end)
+    local t0 = os.clock()
+    while not done and os.clock() - t0 < (timeout or 8) do task.wait() end
+    if not done then return false, "timeout" end
+    return ok, r1, r2, r3
+end
+
+local function shortReason(m)
+    if type(m) ~= "string" or m == "" then return "NO REASON" end
+    local s = m:gsub("^%s+", ""):gsub("%s+$", "")
+    if #s > 14 then s = s:sub(1, 13) .. "…" end
+    return s:upper()
+end
+
+local Net = {}
+function Net.sendTrade(userId)
+    local r = Remotes.resolve()
+    if not r.trade then
+        local tries = 0
+        while not r.trade and tries < 6 do
+            task.wait(0.25); tries = tries + 0.25
+            Remotes.mapped = false
+            r = Remotes.resolve()
+        end
+    end
+    if not r.trade then return false, "NO REMOTE" end
+    local ok, res, extra = invoke(r.trade, 8, TradeToken, userId)
+    if not ok then return false, "ERROR" end
+    if res ~= true then return false, shortReason(extra) end
+    return true, "SENT"
+end
+
+function Net.sendDuel(userId)
+    local r = Remotes.resolve()
+    if not r.duel then return false, "NO REMOTE" end
+    local ok, res, extra = invoke(r.duel, 8, userId)
+    if not ok then return false, "ERROR" end
+    if res ~= true then return false, shortReason(extra) end
+    return true, "SENT"
+end
+
+function Net.addFriend(userId)
+    local p = Players:GetPlayerByUserId(userId)
+    if not p then return false, "NOT HERE" end
+    local ok, isF = pcall(function() return localPlayer:IsFriendsWith(userId) end)
+    if ok and isF then return false, "FRIENDS" end
+    if pcall(function() p:RequestFriendship() end) then return true, "SENT" end
+    if pcall(function()
+        game:GetService("StarterGui"):SetCore("PromptSendFriendRequest", p)
+    end) then return true, "PROMPT" end
+    return false, "BLOCKED"
+end
+
+function Net.friendState(userId)
+    if not Players:GetPlayerByUserId(userId) then return "OFFLINE" end
+    local ok, isF = pcall(function() return localPlayer:IsFriendsWith(userId) end)
+    if ok and isF then return "friend" end
+    return "addable"
+end
+
+-- ============================================================
+-- Trait renderer (model lookup + viewport)
+-- ============================================================
+local TraitRenderer = {}
+local missCache = {}
+
+local function findAssetModel(n)
+    local a = ReplicatedStorage:FindFirstChild("Controllers")
+    a = a and a:FindFirstChild("AssetStreamController")
+    a = a and a:FindFirstChild("AssetCache")
+    a = a and a:FindFirstChild(n)
+    if a and a:IsA("Model") then return a end
+    return nil
+end
+
+local function findAnimalModel(n)
+    local m = ReplicatedStorage:FindFirstChild("Models")
+    m = m and m:FindFirstChild("Animals")
+    m = m and m:FindFirstChild(n)
+    if m and m:IsA("Model") then return m end
+    return nil
+end
+
+local function findInPlots(n)
+    local plots = workspace:FindFirstChild("Plots")
+    if not plots then return nil end
+    for _, child in ipairs(plots:GetChildren()) do
+        local m = child:FindFirstChild(n)
+        if m and m:IsA("Model") then return m end
+    end
+    return nil
+end
+
+function TraitRenderer.find(name)
+    if not name or name == "" then return nil end
+    local m = missCache[name]
+    if m and os.clock() - m < 20 then return nil end
+    local found = findAssetModel(name) or findAnimalModel(name)
+        or RegistryModel(name) or findInPlots(name)
+    if not found then missCache[name] = os.clock() end
+    return found
+end
+
+function TraitRenderer.build(holder, animalName)
+    local src = TraitRenderer.find(animalName)
+    if not src then return false end
+
+    local vp = Instance.new("ViewportFrame")
+    vp.Size = UDim2.new(1, 0, 1, 0)
+    vp.BackgroundTransparency = 1
+    vp.BorderSizePixel = 0
+    vp.ZIndex = holder.ZIndex + 1
+    vp.LightColor = Color3.fromRGB(255, 255, 255)
+    vp.Ambient = Color3.fromRGB(150, 150, 160)
+    vp.LightDirection = Vector3.new(-1, -1, -1).Unit
+    vp.Parent = holder
+
+    local world = Instance.new("WorldModel", vp)
+    local clone = src:Clone()
+    for _, d in ipairs(clone:GetDescendants()) do
+        if d:IsA("Script") or d:IsA("LocalScript") or d:IsA("ModuleScript")
+            or d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail")
+            or d:IsA("ProximityPrompt") or d:IsA("BillboardGui") or d:IsA("SurfaceGui") then
+            d:Destroy()
+        elseif d:IsA("BasePart") then
+            d.LocalTransparencyModifier = 0
+            d.CastShadow = false
+            d.Anchored = true
+        end
+    end
+    clone.Parent = world
+
+    local cam = Instance.new("Camera", vp)
+    vp.CurrentCamera = cam
+    cam.FieldOfView = 40
+
+    local ok, bbox, size = pcall(function() return clone:GetBoundingBox() end)
+    local center = ok and bbox and bbox.Position or Vector3.new()
+    size = ok and size or Vector3.new(4, 4, 4)
+    local tanH = math.tan(math.rad(cam.FieldOfView * 0.5))
+    local aspect = 1
+    if holder.AbsoluteSize.Y > 0 then
+        aspect = math.clamp(holder.AbsoluteSize.X / holder.AbsoluteSize.Y, 0.5, 3)
+    end
+    local dist = math.max(
+        math.max(size.X, size.Z) * 0.5 / (tanH * aspect),
+        size.Y * 0.5 / tanH) * 1.15
+    dist = math.max(dist, 2)
+    cam.CFrame = CFrame.new(center + Vector3.new(1, 0.5, 1).Unit * dist, center)
+    return true
+end
+
+-- ============================================================
+-- GUI
+-- ============================================================
+local gui = new("ScreenGui")
+gui.Name = "LogerDiperLoger"
+gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = playerGui
+
+-- -------- Watermark --------
+local WM = new("Frame", gui)
+WM.Size = UDim2.new(0, 280, 0, 50)
+WM.Position = UDim2.new(0, 14, 0, 10)
+WM.BackgroundColor3 = C.bg1
+WM.BorderSizePixel = 0
+WM.ZIndex = 13
+corner(12, WM)
+stroke(C.pink, 1.5, 0.2, WM)
+
+do
+    local icon = new("ImageLabel", WM)
+    icon.Size = UDim2.new(0, 36, 0, 36)
+    icon.Position = UDim2.new(0, 8, 0, 7)
+    icon.BackgroundColor3 = C.bg3
+    icon.BorderSizePixel = 0
+    icon.Image = "rbxthumb://type=Asset&id=124491981850461&w=150&h=150"
+    icon.ZIndex = 14
+    corner(18, icon)
+    stroke(C.pink, 1.5, 0.2, icon)
+
+    local t1 = label("LOGER DIPER LOGER", 13, Enum.Font.GothamBlack, C.pinkl,
+        Enum.TextXAlignment.Left, WM)
+    t1.Size = UDim2.new(0, 220, 0, 50)
+    t1.Position = UDim2.new(0, 52, 0, 0)
+    t1.ZIndex = 14
+end
+
+-- -------- Main window --------
+local Main = new("Frame", gui)
+Main.Name = "Main"
+Main.Size = UDim2.new(0, 900, 0, 560)
+Main.Position = UDim2.new(0, 20, 0, 90)
+Main.BackgroundColor3 = C.bg
+Main.BorderSizePixel = 0
+Main.ClipsDescendants = true
+Main.Active = true
+Main.ZIndex = 10
+corner(14, Main)
+stroke(C.pink, 2, 0, Main)
+
+-- Header
+local Header = new("Frame", Main)
+Header.Size = UDim2.new(0, 880, 0, 50)
+Header.Position = UDim2.new(0, 10, 0, 10)
+Header.BackgroundColor3 = C.bg1
+Header.BorderSizePixel = 0
+Header.ZIndex = 12
+corner(10, Header)
+stroke(C.bdr, 1, 0.4, Header)
+
+do
+    local icon = new("ImageLabel", Header)
+    icon.Size = UDim2.new(0, 34, 0, 34)
+    icon.Position = UDim2.new(0, 8, 0, 8)
+    icon.BackgroundColor3 = C.bg3
+    icon.BorderSizePixel = 0
+    icon.Image = "rbxthumb://type=Asset&id=124491981850461&w=150&h=150"
+    icon.ZIndex = 14
+    corner(17, icon)
+    stroke(C.pink, 1.5, 0.2, icon)
+
+    local title = label("LOGER DIPER LOGER", 15, Enum.Font.GothamBlack, C.pinkl,
+        Enum.TextXAlignment.Left, Header)
+    title.Size = UDim2.new(0, 300, 0, 50)
+    title.Position = UDim2.new(0, 50, 0, 0)
+    title.ZIndex = 14
+end
+
+local function hBtn(text, xFromRight, txtColor)
+    local b = new("TextButton", Header)
+    b.Size = UDim2.new(0, 30, 0, 30)
+    b.Position = UDim2.new(1, xFromRight, 0, 10)
+    b.BackgroundColor3 = C.bg3
+    b.BorderSizePixel = 0
+    b.Text = text
+    b.TextColor3 = txtColor or C.pinkl
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 13
+    b.ZIndex = 14
+    corner(15, b)
+    stroke(C.bdr2, 1, 0.4, b)
+    hover(b, C.bg3, C.bg4, txtColor or C.pinkl, C.white)
+    return b
+end
+
+local btnRefresh = hBtn("R", -130)
+local btnMin     = hBtn("-", -96)
+local btnClose   = hBtn("X", -62, Color3.fromRGB(255, 100, 100))
+
+-- Loop buttons
+local LoopState = { running=false, paused=false, cancel=false, mode=nil, currentUid=nil }
+local Loops = {}
+do
+    local function mkLoopBtn(text, width, xFromRight, bg, txt)
+        local b = new("TextButton", Header)
+        b.Size = UDim2.new(0, width, 0, 26)
+        b.Position = UDim2.new(1, xFromRight, 0, 12)
+        b.BackgroundColor3 = bg
+        b.BorderSizePixel = 0
+        b.Text = text
+        b.TextColor3 = txt
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 9
+        b.AutoButtonColor = false
+        b.ZIndex = 13
+        corner(13, b)
+        stroke(C.bdr2, 1, 0.4, b)
+        return b
+    end
+    Loops.trade = mkLoopBtn("LOOP TRADE", 82, -410, C.bg3, C.pinkl)
+    Loops.duel  = mkLoopBtn("LOOP DUEL", 76, -326, C.duelbg, C.duel)
+    Loops.add   = mkLoopBtn("LOOP ADD", 72, -248, Color3.fromRGB(20, 40, 25), C.send)
+    Loops.stop  = mkLoopBtn("STOP", 50, -174, Color3.fromRGB(50, 15, 15), C.err)
+    Loops.stop.Visible = false
+
+    hover(Loops.trade, C.bg3, C.bg4, C.pinkl, C.white)
+    hover(Loops.duel, C.duelbg, Color3.fromRGB(90, 25, 25), C.duel, C.gold)
+    hover(Loops.add, Color3.fromRGB(20, 40, 25), Color3.fromRGB(30, 90, 33), C.send, C.white)
+    hover(Loops.stop, Color3.fromRGB(50, 15, 15), C.err, C.err, C.white)
+end
+
+-- Content
+local Content = new("Frame", Main)
+Content.Size = UDim2.new(0, 880, 0, 490)
+Content.Position = UDim2.new(0, 10, 0, 70)
+Content.BackgroundTransparency = 1
+Content.ZIndex = 10
+
+-- LEFT column (fixed 430 wide, player list)
+local LeftCol = new("Frame", Content)
+LeftCol.Size = UDim2.new(0, 430, 0, 490)
+LeftCol.Position = UDim2.new(0, 0, 0, 0)
+LeftCol.BackgroundColor3 = C.bg1
+LeftCol.BorderSizePixel = 0
+LeftCol.ZIndex = 11
+LeftCol.ClipsDescendants = true
+corner(10, LeftCol)
+stroke(C.bdr, 1, 0.4, LeftCol)
+
+local leftTitle = label("PLAYERS", 12, Enum.Font.GothamBlack, C.pinkl,
+    Enum.TextXAlignment.Left, LeftCol)
+leftTitle.Size = UDim2.new(0, 300, 0, 24)
+leftTitle.Position = UDim2.new(0, 14, 0, 10)
+leftTitle.ZIndex = 12
+
+local Entries = { entries = {}, scanning = false, selected = nil, lastSig = nil, cards = {} }
+local CardHighlighters = {}
+
+-- PLAYER SCROLL
+local playerScroll = new("ScrollingFrame", LeftCol)
+playerScroll.Size = UDim2.new(0, 414, 0, 436)
+playerScroll.Position = UDim2.new(0, 8, 0, 46)
+playerScroll.BackgroundTransparency = 1
+playerScroll.BorderSizePixel = 0
+playerScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+playerScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+playerScroll.ScrollingDirection = Enum.ScrollingDirection.Y
+playerScroll.ScrollBarThickness = 6
+playerScroll.ScrollBarImageColor3 = C.pinkd
+playerScroll.ScrollBarImageTransparency = 0
+playerScroll.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
+playerScroll.ZIndex = 12
+local playerList = new("UIListLayout", playerScroll)
+playerList.SortOrder = Enum.SortOrder.LayoutOrder
+playerList.Padding = UDim.new(0, 6)
+
+Entries.scroll = playerScroll
+Entries.layout = playerList
+
+-- RIGHT column (inventory)
+local RightCol = new("Frame", Content)
+RightCol.Size = UDim2.new(0, 430, 0, 490)
+RightCol.Position = UDim2.new(0, 450, 0, 0)
+RightCol.BackgroundColor3 = C.bg1
+RightCol.BorderSizePixel = 0
+RightCol.ZIndex = 11
+RightCol.ClipsDescendants = true
+corner(10, RightCol)
+stroke(C.bdr, 1, 0.4, RightCol)
+
+-- Tabs
+local TabsFrame = new("Frame", RightCol)
+TabsFrame.Size = UDim2.new(0, 414, 0, 36)
+TabsFrame.Position = UDim2.new(0, 8, 0, 8)
+TabsFrame.BackgroundTransparency = 1
+TabsFrame.ZIndex = 12
+
+local tabInv = new("TextButton", TabsFrame)
+tabInv.Size = UDim2.new(0, 130, 0, 34)
+tabInv.Position = UDim2.new(0, 0, 0, 0)
+tabInv.BackgroundColor3 = C.pinkd
+tabInv.BorderSizePixel = 0
+tabInv.Text = "INVENTORY"
+tabInv.TextColor3 = C.pinkl
+tabInv.Font = Enum.Font.GothamBold
+tabInv.TextSize = 11
+tabInv.ZIndex = 13
+corner(10, tabInv)
+stroke(C.pink, 1, 0.3, tabInv)
+
+local tabWhite = new("TextButton", TabsFrame)
+tabWhite.Size = UDim2.new(0, 130, 0, 34)
+tabWhite.Position = UDim2.new(0, 138, 0, 0)
+tabWhite.BackgroundColor3 = C.bg3
+tabWhite.BorderSizePixel = 0
+tabWhite.Text = "FILTER"
+tabWhite.TextColor3 = C.txt3
+tabWhite.Font = Enum.Font.GothamBold
+tabWhite.TextSize = 11
+tabWhite.ZIndex = 13
+corner(10, tabWhite)
+stroke(C.bdr, 1, 0.4, tabWhite)
+
+local statusLbl = label("select a user from the left", 11, Enum.Font.Gotham, C.txt3,
+    Enum.TextXAlignment.Left, RightCol)
+statusLbl.Size = UDim2.new(0, 414, 0, 18)
+statusLbl.Position = UDim2.new(0, 12, 0, 50)
+statusLbl.ZIndex = 12
+
+-- INVENTORY SCROLL
+local invScroll = new("ScrollingFrame", RightCol)
+invScroll.Size = UDim2.new(0, 414, 0, 404)
+invScroll.Position = UDim2.new(0, 8, 0, 74)
+invScroll.BackgroundTransparency = 1
+invScroll.BorderSizePixel = 0
+invScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+invScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+invScroll.ScrollingDirection = Enum.ScrollingDirection.Y
+invScroll.ScrollBarThickness = 6
+invScroll.ScrollBarImageColor3 = C.pinkd
+invScroll.ScrollBarImageTransparency = 0
+invScroll.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
+invScroll.ZIndex = 12
+local invGrid = new("UIGridLayout", invScroll)
+invGrid.SortOrder = Enum.SortOrder.LayoutOrder
+invGrid.CellSize = UDim2.new(0, 125, 0, 130)
+invGrid.CellPadding = UDim2.new(0, 8, 0, 8)
+
+-- ============================================================
+-- FILTER PANEL (text input)
+-- ============================================================
+local wlPanel = new("Frame", RightCol)
+wlPanel.Size = UDim2.new(0, 414, 0, 404)
+wlPanel.Position = UDim2.new(0, 8, 0, 74)
+wlPanel.BackgroundTransparency = 1
+wlPanel.Visible = false
+wlPanel.ZIndex = 12
+
+local wlInput = new("TextBox", wlPanel)
+wlInput.Size = UDim2.new(1, 0, 0, 44)
+wlInput.Position = UDim2.new(0, 0, 0, 0)
+wlInput.BackgroundColor3 = C.bg3
+wlInput.BorderSizePixel = 0
+wlInput.PlaceholderText = "type animal / mutation / trait (comma or space)"
+wlInput.PlaceholderColor3 = C.txt3
+wlInput.Text = ""
+wlInput.TextColor3 = C.txt
+wlInput.Font = Enum.Font.GothamBold
+wlInput.TextSize = 13
+wlInput.TextXAlignment = Enum.TextXAlignment.Left
+wlInput.ClearTextOnFocus = false
+wlInput.ZIndex = 13
+corner(8, wlInput)
+local wlInputSt = stroke(C.bdr, 1, 0.4, wlInput)
+
+wlInput.Focused:Connect(function()
+    wlInputSt.Color = C.pink
+    wlInputSt.Transparency = 0
+end)
+wlInput.FocusLost:Connect(function()
+    wlInputSt.Color = C.bdr
+    wlInputSt.Transparency = 0.4
+end)
+
+local wlInfo = label("empty = show all animals", 11, Enum.Font.Gotham, C.txt3,
+    Enum.TextXAlignment.Left, wlPanel)
+wlInfo.Size = UDim2.new(1, 0, 0, 20)
+wlInfo.Position = UDim2.new(0, 4, 0, 52)
+wlInfo.ZIndex = 13
+
+local wlHint = label(
+    "examples: cursed   •   brainrot, cursed   •   gold, diamond",
+    10, Enum.Font.Gotham, C.txt3, Enum.TextXAlignment.Left, wlPanel)
+wlHint.Size = UDim2.new(1, 0, 0, 16)
+wlHint.Position = UDim2.new(0, 4, 0, 72)
+wlHint.ZIndex = 13
+
+local wlResult = label("", 12, Enum.Font.GothamBold, C.ok,
+    Enum.TextXAlignment.Left, wlPanel)
+wlResult.Size = UDim2.new(1, 0, 0, 20)
+wlResult.Position = UDim2.new(0, 4, 0, 100)
+wlResult.ZIndex = 13
+
+local function updateWhitelistInfo()
+    local wl = (settings.whitelist or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if wl == "" then
+        wlInfo.Text = "empty = show all animals"
+        wlInfo.TextColor3 = C.txt3
+    else
+        wlInfo.Text = "filtering: " .. wl
+        wlInfo.TextColor3 = C.ok
+    end
+end
+updateWhitelistInfo()
+
+local wlSeq = 0
+wlInput:GetPropertyChangedSignal("Text"):Connect(function()
+    wlSeq = wlSeq + 1
+    local mySeq = wlSeq
+    task.delay(0.5, function()
+        if mySeq ~= wlSeq then return end
+        settings.whitelist = wlInput.Text
+        updateWhitelistInfo()
+        Entries.lastSig = nil
+        Entries.scan(true)
+    end)
+end)
+
+-- Tab switching
+local function setTab(t)
+    invScroll.Visible   = t == "inv"
+    wlPanel.Visible     = t == "white"
+    if t == "inv" then
+        tabInv.BackgroundColor3   = C.pinkd
+        tabInv.TextColor3         = C.pinkl
+        tabWhite.BackgroundColor3 = C.bg3
+        tabWhite.TextColor3       = C.txt3
+        statusLbl.Text = "select a user from the left"
+    else
+        tabInv.BackgroundColor3   = C.bg3
+        tabInv.TextColor3         = C.txt3
+        tabWhite.BackgroundColor3 = C.pinkd
+        tabWhite.TextColor3       = C.pinkl
+        statusLbl.Text = "filter by name / mutation / trait • empty = show all"
+    end
+end
+tabInv.MouseButton1Click:Connect(function() setTab("inv") end)
+tabWhite.MouseButton1Click:Connect(function() setTab("white") end)
+setTab("inv")
+
+-- ============================================================
+-- Inventory card builder
+-- ============================================================
+local function buildInvCard(parent, animal)
+    local card = new("Frame", parent)
+    card.BackgroundColor3 = C.bg2
+    card.BorderSizePixel = 0
+    card.ZIndex = 13
+    corner(10, card)
+    stroke(animal.mutation and C.pinkd or C.bdr, 1, 0.5, card)
+
+    local holder = new("Frame", card)
+    holder.Name = "Holder"
+    holder.Size = UDim2.new(0, 117, 0, 78)
+    holder.Position = UDim2.new(0, 4, 0, 4)
+    holder.BackgroundColor3 = C.bg3
+    holder.BorderSizePixel = 0
+    holder.ZIndex = 14
+    corner(8, holder)
+
+    task.spawn(function() TraitRenderer.build(holder, animal.name) end)
+
+    local nm = label(animal.name, 11, Enum.Font.GothamBold, C.txt,
+        Enum.TextXAlignment.Center, card)
+    nm.Size = UDim2.new(0, 117, 0, 16)
+    nm.Position = UDim2.new(0, 4, 0, 86)
+    nm.ZIndex = 14
+    nm.TextTruncate = Enum.TextTruncate.AtEnd
+
+    local rt = label(animal.gen and ("$" .. fmt(animal.gen) .. "/s") or "", 11,
+        Enum.Font.GothamBold, C.ok, Enum.TextXAlignment.Center, card)
+    rt.Size = UDim2.new(0, 117, 0, 14)
+    rt.Position = UDim2.new(0, 4, 0, 104)
+    rt.ZIndex = 14
+
+    if animal.mutation then
+        local dot = new("Frame", card)
+        dot.Size = UDim2.new(0, 12, 0, 12)
+        dot.Position = UDim2.new(0, 6, 0, 6)
+        dot.BackgroundColor3 = MUT_COLORS[animal.mutation] or C.pink
+        dot.BorderSizePixel = 0
+        dot.ZIndex = 17
+        corner(6, dot)
+        stroke(C.bg, 1, 0.3, dot)
+    end
+
+    local sorted = sortTraits(animal.traits)
+    if #sorted > 0 then
+        local chip = new("Frame", card)
+        chip.Size = UDim2.new(0, 30, 0, 14)
+        chip.Position = UDim2.new(1, -36, 0, 6)
+        chip.BackgroundColor3 = C.bg4
+        chip.BorderSizePixel = 0
+        chip.ZIndex = 17
+        corner(7, chip)
+        local ct = label("x" .. #sorted, 9, Enum.Font.GothamBlack, C.gold,
+            Enum.TextXAlignment.Center, chip)
+        ct.Size = UDim2.new(1, 0, 1, 0)
+        ct.ZIndex = 18
+    end
+
+    return card
+end
+
+-- ============================================================
+-- Player card builder
+-- ============================================================
+local function buildPlayerCard(parent, entry)
+    local card = new("Frame", parent)
+    card.Size = UDim2.new(1, -4, 0, 90)
+    card.BackgroundColor3 = C.bg2
+    card.BorderSizePixel = 0
+    card.ZIndex = 13
+    corner(10, card)
+    local cardSt = stroke(C.bdr, 1, 0.5, card)
+    Entries.cards[entry.userId] = card
+
+    local avatar = new("ImageLabel", card)
+    avatar.Size = UDim2.new(0, 64, 0, 64)
+    avatar.Position = UDim2.new(0, 10, 0, 13)
+    avatar.BackgroundColor3 = C.bg3
+    avatar.BorderSizePixel = 0
+    avatar.Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=100&h=100"):format(entry.userId)
+    avatar.ZIndex = 14
+    corner(10, avatar)
+    stroke(C.bdr2, 1, 0.4, avatar)
+
+    local nameLbl = label(entry.ownerName, 13, Enum.Font.GothamBold, C.txt,
+        Enum.TextXAlignment.Left, card)
+    nameLbl.Size = UDim2.new(0, 220, 0, 18)
+    nameLbl.Position = UDim2.new(0, 82, 0, 8)
+    nameLbl.ZIndex = 14
+    nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
+
+    local userLbl = label("@" .. entry.userName, 10, Enum.Font.Gotham, C.txt3,
+        Enum.TextXAlignment.Left, card)
+    userLbl.Size = UDim2.new(0, 220, 0, 14)
+    userLbl.Position = UDim2.new(0, 82, 0, 27)
+    userLbl.ZIndex = 14
+    userLbl.TextTruncate = Enum.TextTruncate.AtEnd
+
+    local animalLbl = label(entry.name, 11, Enum.Font.GothamBold, C.pinkl,
+        Enum.TextXAlignment.Left, card)
+    animalLbl.Size = UDim2.new(0, 220, 0, 14)
+    animalLbl.Position = UDim2.new(0, 82, 0, 46)
+    animalLbl.ZIndex = 14
+    animalLbl.TextTruncate = Enum.TextTruncate.AtEnd
+
+    local parts = {}
+    if entry.mutation then parts[#parts + 1] = entry.mutation end
+    for _, t in ipairs(sortTraits(entry.traits)) do parts[#parts + 1] = t.name end
+    local mtLbl = label(#parts > 0 and table.concat(parts, " • ") or "no mutation / traits",
+        9, Enum.Font.Gotham, entry.mutation and C.pink or C.txt3,
+        Enum.TextXAlignment.Left, card)
+    mtLbl.Size = UDim2.new(0, 220, 0, 14)
+    mtLbl.Position = UDim2.new(0, 82, 0, 64)
+    mtLbl.ZIndex = 14
+    mtLbl.TextTruncate = Enum.TextTruncate.AtEnd
+
+    local rate = genRate(entry.name, entry.mutation, entry.traits)
+    local rateLbl = label(rate and ("$" .. fmt(rate) .. "/s") or "", 11,
+        Enum.Font.GothamBold, C.ok, Enum.TextXAlignment.Right, card)
+    rateLbl.Size = UDim2.new(0, 110, 0, 14)
+    rateLbl.Position = UDim2.new(1, -120, 0, 8)
+    rateLbl.ZIndex = 14
+
+    local function actionBtn(text, y, bg, txt, width)
+        local b = new("TextButton", card)
+        b.Size = UDim2.new(0, width or 72, 0, 22)
+        b.Position = UDim2.new(1, -(width or 72) - 10, 0, y)
+        b.BackgroundColor3 = bg
+        b.BorderSizePixel = 0
+        b.Text = text
+        b.TextColor3 = txt
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 9
+        b.ZIndex = 15
+        corner(11, b)
+        stroke(C.bdr, 1, 0.4, b)
+        return b
+    end
+
+    local trade = actionBtn("TRADE", 8, C.pinkd, C.pinkl)
+    local duel  = actionBtn("DUEL",  34, C.duelbg, C.duel)
+    local copy  = actionBtn("COPY",  60, C.bg3, C.txt2, 34)
+    local add   = actionBtn("ADD",   60, Color3.fromRGB(20, 40, 25), C.send, 34)
+    copy.Position = UDim2.new(1, -90, 0, 60)
+    add.Position  = UDim2.new(1, -50, 0, 60)
+
+    hover(trade, C.pinkd, Color3.fromRGB(180, 40, 40), C.pinkl, C.white)
+    hover(duel, C.duelbg, C.dueld, C.duel, C.white)
+    hover(copy, C.bg3, C.bg4, C.txt2, C.white)
+    hover(add, Color3.fromRGB(20, 40, 25), Color3.fromRGB(30, 90, 33), C.send, C.white)
+
+    if Net.friendState(entry.userId) == "friend" then
+        add.Text = "FRIEND"
+        add.TextColor3 = C.txt3
+    end
+
+    card.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            Entries.selected = entry
+            for uid, c in pairs(Entries.cards) do
+                if c.Parent then
+                    local sel = uid == entry.userId
+                    c:SetAttribute("Selected", sel or nil)
+                    tween(c, 0.15, { BackgroundColor3 = sel and C.bg4 or C.bg2 })
+                end
+            end
+            RefillInventory()
+        end
+    end)
+
+    card.MouseEnter:Connect(function()
+        if not card:GetAttribute("Selected") then
+            tween(card, 0.12, { BackgroundColor3 = C.bg3 })
+            tween(cardSt, 0.12, { Transparency = 0.2 })
+        end
+    end)
+    card.MouseLeave:Connect(function()
+        if not card:GetAttribute("Selected") then
+            tween(card, 0.12, { BackgroundColor3 = C.bg2 })
+            tween(cardSt, 0.12, { Transparency = 0.5 })
+        end
+    end)
+
+    trade.MouseButton1Click:Connect(function()
+        local uid = entry.userId
+        trade.Text = "..."
+        task.spawn(function()
+            local ok, reason = Net.sendTrade(uid)
+            if not trade.Parent then return end
+            trade.Text = ok and "SENT" or (reason or "FAIL")
+            trade.TextColor3 = ok and C.send or C.err
+            task.delay(1.8, function()
+                if trade.Parent then
+                    trade.Text = "TRADE"
+                    trade.TextColor3 = C.pinkl
+                end
+            end)
+        end)
+    end)
+
+    duel.MouseButton1Click:Connect(function()
+        local uid = entry.userId
+        duel.Text = "..."
+        task.spawn(function()
+            local ok, reason = Net.sendDuel(uid)
+            if not duel.Parent then return end
+            duel.Text = ok and "SENT" or (reason or "FAIL")
+            duel.TextColor3 = ok and C.send or C.err
+            task.delay(1.8, function()
+                if duel.Parent then
+                    duel.Text = "DUEL"
+                    duel.TextColor3 = C.duel
+                end
+            end)
+        end)
+    end)
+
+    copy.MouseButton1Click:Connect(function()
+        pcall(function() setclipboard(entry.userName) end)
+        copy.Text = "OK"
+        copy.TextColor3 = C.send
+        task.delay(1.5, function()
+            if copy.Parent then
+                copy.Text = "COPY"
+                copy.TextColor3 = C.txt2
+            end
+        end)
+    end)
+
+    add.MouseButton1Click:Connect(function()
+        if add.Text == "FRIEND" then return end
+        add.Text = "..."
+        task.spawn(function()
+            local ok, reason = Net.addFriend(entry.userId)
+            if not add.Parent then return end
+            add.Text = ok and "OK" or (reason or "FAIL")
+            add.TextColor3 = ok and C.send or C.err
+            task.delay(1.8, function()
+                if add.Parent then
+                    add.Text = "ADD"
+                    add.TextColor3 = C.send
+                end
+            end)
+        end)
+    end)
+
+    CardHighlighters[entry.userId] = function(state)
+        if not card.Parent then return end
+        card:SetAttribute("Looping", state or nil)
+        if state then
+            tween(card, 0.18, { BackgroundColor3 = Color3.fromRGB(55, 15, 15) })
+        else
+            local sel = Entries.selected and Entries.selected.userId == entry.userId
+            tween(card, 0.18, { BackgroundColor3 = sel and C.bg4 or C.bg2 })
+        end
+    end
+
+    return card
+end
+
+-- ============================================================
+-- Refill inventory
+-- ============================================================
+function RefillInventory()
+    for _, ch in ipairs(invScroll:GetChildren()) do
+        if ch:IsA("Frame") then ch:Destroy() end
+    end
+    local sel = Entries.selected
+    if not sel then
+        statusLbl.Text = "select a user from the left"
+        local msg = label("select a user from the left", 12, Enum.Font.Gotham, C.txt3,
+            Enum.TextXAlignment.Center, invScroll)
+        msg.Size = UDim2.new(0, 400, 0, 40)
+        msg.Position = UDim2.new(0, 8, 0, 40)
+        msg.ZIndex = 13
+        return
+    end
+    local inv = sel.inventory or {}
+    statusLbl.Text = ("%s  •  %d animals"):format(sel.ownerName, #inv)
+    if #inv == 0 then
+        local msg = label("inventory empty", 12, Enum.Font.Gotham, C.txt3,
+            Enum.TextXAlignment.Center, invScroll)
+        msg.Size = UDim2.new(0, 400, 0, 40)
+        msg.Position = UDim2.new(0, 8, 0, 40)
+        msg.ZIndex = 13
+        return
+    end
+    for _, a in ipairs(inv) do
+        buildInvCard(invScroll, a)
+    end
+    task.defer(function()
+        task.wait()
+        pcall(function()
+            invScroll.CanvasSize = UDim2.new(0, 0, 0, invGrid.AbsoluteContentSize.Y + 10)
+        end)
+    end)
+end
+
+-- ============================================================
+-- Scan
+-- ============================================================
+function Entries.scan(force)
+    if Entries.scanning then return end
+    Entries.scanning = true
+    task.spawn(function()
+        local list, info = AssetCache.scan()
+        Entries.entries = list
+        local sig = {}
+        for _, e in ipairs(list) do
+            sig[#sig + 1] = ("%d:%s:%s:%s")
+                :format(e.userId, e.name, e.mutation or "", table.concat(e.traits or {}, "/"))
+        end
+        local newSig = table.concat(sig, "|")
+        if not force and newSig == Entries.lastSig then
+            Entries.scanning = false
+            return
+        end
+        Entries.lastSig = newSig
+        for _, ch in ipairs(playerScroll:GetChildren()) do
+            if ch:IsA("Frame") then ch:Destroy() end
+        end
+        Entries.cards = {}
+        if #list == 0 then
+            local msg = label("no matches in this server", 12,
+                Enum.Font.Gotham, C.txt3, Enum.TextXAlignment.Center, playerScroll)
+            msg.Size = UDim2.new(0, 400, 0, 60)
+            msg.Position = UDim2.new(0, 8, 0, 60)
+            msg.ZIndex = 13
+            Entries.selected = nil
+            RefillInventory()
+        else
+            for _, e in ipairs(list) do
+                buildPlayerCard(playerScroll, e)
+            end
+            if not Entries.selected or not Entries.cards[Entries.selected.userId] then
+                Entries.selected = list[1]
+                RefillInventory()
+            end
+        end
+        if info then
+            local c = statusLbl.Text
+            statusLbl.Text = c .. "  •  " .. info
+        end
+        if wlPanel.Visible then
+            wlResult.Text = ("matches: %d players"):format(#list)
+            wlResult.TextColor3 = #list > 0 and C.ok or C.err
+        end
+        task.defer(function()
+            task.wait()
+            pcall(function()
+                playerScroll.CanvasSize = UDim2.new(0, 0, 0, playerList.AbsoluteContentSize.Y + 10)
+            end)
+        end)
+        Entries.scanning = false
+    end)
+end
+
+btnRefresh.MouseButton1Click:Connect(function()
+    Entries.lastSig = nil
+    Entries.scan(true)
+end)
+
+-- ============================================================
+-- Loop actions
+-- ============================================================
+local function refreshLoopButtons()
+    local function apply(btn, mode, text, bg, txt)
+        if LoopState.running and LoopState.mode == mode then
+            btn.Text = LoopState.paused and "RESUME" or "PAUSE"
+            btn.BackgroundColor3 = LoopState.paused and bg or Color3.fromRGB(55, 18, 18)
+            btn.TextColor3 = LoopState.paused and C.gold or C.white
+        else
+            btn.Text = text
+            btn.BackgroundColor3 = bg
+            btn.TextColor3 = txt
+        end
+    end
+    apply(Loops.trade, "trade", "LOOP TRADE", C.bg3, C.pinkl)
+    apply(Loops.duel,  "duel",  "LOOP DUEL",  C.duelbg, C.duel)
+    apply(Loops.add,   "add",   "LOOP ADD",   Color3.fromRGB(20, 40, 25), C.send)
+    Loops.stop.Visible = LoopState.running
+end
+
+local function stopLoop()
+    LoopState.running = false
+    LoopState.paused = false
+    LoopState.cancel = true
+    LoopState.mode = nil
+    if CardHighlighters[LoopState.currentUid] then
+        CardHighlighters[LoopState.currentUid](false)
+    end
+    LoopState.currentUid = nil
+    refreshLoopButtons()
+end
+
+local function toggleLoop(mode)
+    if LoopState.running then
+        if LoopState.mode == mode then
+            LoopState.paused = not LoopState.paused
+            refreshLoopButtons()
+        else
+            stopLoop()
+            task.wait(0.1)
+            toggleLoop(mode)
+        end
+        return
+    end
+    LoopState.running = true
+    LoopState.paused = false
+    LoopState.cancel = false
+    LoopState.mode = mode
+    refreshLoopButtons()
+    task.spawn(function()
+        local seen, targets = {}, {}
+        for _, e in ipairs(Entries.entries) do
+            if e.userId ~= localPlayer.UserId and not seen[e.userId] then
+                seen[e.userId] = true
+                targets[#targets + 1] = { uid = e.userId, name = e.userName }
+            end
+        end
+        local landed, gave = 0, 0
+        for _, t in ipairs(targets) do
+            if LoopState.cancel or not LoopState.running then break end
+            if CardHighlighters[LoopState.currentUid] then
+                CardHighlighters[LoopState.currentUid](false)
+            end
+            LoopState.currentUid = t.uid
+            if CardHighlighters[t.uid] then CardHighlighters[t.uid](true) end
+            local attempt = 0
+            while LoopState.running and not LoopState.cancel do
+                while LoopState.paused and LoopState.running and not LoopState.cancel do
+                    task.wait(0.15)
+                end
+                if LoopState.cancel or not LoopState.running then break end
+                local ok, reason
+                if mode == "trade" then ok, reason = Net.sendTrade(t.uid)
+                elseif mode == "add" then ok, reason = Net.addFriend(t.uid)
+                else ok, reason = Net.sendDuel(t.uid) end
+                if ok then
+                    landed = landed + 1
+                    if mode == "add" then task.wait(2.5) end
+                    break
+                elseif reason == "NO REMOTE" or reason == "FRIENDS"
+                    or reason == "NOT HERE" or reason == "BLOCKED" then
+                    gave = gave + 1
+                    break
+                else
+                    attempt = attempt + 1
+                    if attempt >= 12 then gave = gave + 1 break
+                    else task.wait(0.6) end
+                end
+            end
+        end
+        if CardHighlighters[LoopState.currentUid] then
+            CardHighlighters[LoopState.currentUid](false)
+        end
+        LoopState.currentUid = nil
+        LoopState.running = false
+        LoopState.paused = false
+        LoopState.mode = nil
+        refreshLoopButtons()
+    end)
+end
+
+Loops.trade.MouseButton1Click:Connect(function() toggleLoop("trade") end)
+Loops.duel.MouseButton1Click:Connect(function() toggleLoop("duel") end)
+Loops.add.MouseButton1Click:Connect(function() toggleLoop("add") end)
+Loops.stop.MouseButton1Click:Connect(stopLoop)
+refreshLoopButtons()
+
+-- ============================================================
+-- Window buttons
+-- ============================================================
+local ShowBtn = new("TextButton", gui)
+ShowBtn.Size = UDim2.new(0, 80, 0, 30)
+ShowBtn.Position = UDim2.new(0, 20, 0, 160)
+ShowBtn.BackgroundColor3 = C.bg1
+ShowBtn.BorderSizePixel = 0
+ShowBtn.Text = "LOGER"
+ShowBtn.TextColor3 = C.pinkl
+ShowBtn.Font = Enum.Font.GothamBlack
+ShowBtn.TextSize = 10
+ShowBtn.Visible = false
+ShowBtn.ZIndex = 100
+corner(15, ShowBtn)
+stroke(C.pink, 1, 0.3, ShowBtn)
+hover(ShowBtn, C.bg1, C.bg4, C.pinkl, C.white)
+
+local collapsed = false
+btnMin.MouseButton1Click:Connect(function()
+    collapsed = not collapsed
+    Content.Visible = not collapsed
+    if collapsed then
+        Main.Size = UDim2.new(0, 900, 0, 70)
+    else
+        Main.Size = UDim2.new(0, 900, 0, 560)
+    end
+    btnMin.Text = collapsed and "+" or "-"
+end)
+btnClose.MouseButton1Click:Connect(function()
+    Main.Visible = false
+    ShowBtn.Visible = true
+end)
+ShowBtn.MouseButton1Click:Connect(function()
+    Main.Visible = true
+    ShowBtn.Visible = false
+end)
+
+-- Draggable header
+do
+    local dragging, sPos, sFrame
+    Header.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            sPos = input.Position
+            sFrame = Main.Position
+        end
+    end)
+    Header.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch) then
+            local d = input.Position - sPos
+            Main.Position = UDim2.new(sFrame.X.Scale, sFrame.X.Offset + d.X,
+                sFrame.Y.Scale, sFrame.Y.Offset + d.Y)
+        end
+    end)
+end
+
+-- ============================================================
+-- Boot
+-- ============================================================
+Entries.scan(true)
+
+task.spawn(function()
+    while gui.Parent do
+        task.wait(15)
+        if settings.auto_refresh and not Entries.scanning and Main.Visible then
+            Entries.scan()
+        end
+    end
+end)
+
+Players.PlayerRemoving:Connect(function()
+    task.delay(1, function()
+        if gui.Parent then
+            Entries.lastSig = nil
+            Entries.scan(true)
+        end
+    end)
+end)
+Players.PlayerAdded:Connect(function()
+    task.delay(4, function()
+        if gui.Parent then
+            Entries.lastSig = nil
+            Entries.scan(true)
+        end
+    end)
+end)
+
+return gui
